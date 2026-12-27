@@ -459,8 +459,9 @@
           <h2>运行说明</h2>
           <ul>
             <li>班车一为 50 座客车，班车二为公交客运，两条线合并查询</li>
-            <li>仅<strong>工作日</strong>运行，周六、周日无车</li>
-            <li>节假日无车，请以学校通知为准</li>
+            <li>仅<strong>工作日及调休上班日</strong>运行，周六、周日无车</li>
+            <li><strong>法定节假日无车</strong>（已内置 2026–2027 年国务院放假安排，含元旦、春节等；调休上班的周末有车）</li>
+            <li>寒暑假及临时调整以学校通知为准</li>
             <li>本表自 2025 年 9 月 5 日起运行</li>
           </ul>
         </div>
@@ -477,7 +478,7 @@
 
       <footer>
         数据来自学校《校园通勤车运行时刻表》（2025 年 9 月 5 日起运行）<br />
-        临时调整以学校通知为准 · 时间按北京时间显示
+        节假日数据覆盖 2026–2027 年（国务院放假安排），寒暑假及临时调整以学校通知为准 · 时间按北京时间显示
       </footer>
     </main>
 
@@ -499,7 +500,7 @@
         </div>
       </div>
       <div class="w-next" id="w-next"></div>
-      <div class="w-foot">工作日运行 · 节假日无车</div>
+      <div class="w-foot">节假日无车 · 调休日有车</div>
     </section>
 
     <script>
@@ -539,7 +540,42 @@
       function pad(n) { return (n < 10 ? "0" : "") + n; }
       function minsOf(hhmm) { return (+hhmm.slice(0, 2)) * 60 + (+hhmm.slice(3, 5)); }
       function dayStart(ts) { var d = new Date(ts); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); }
-      function isWorkday(ts) { var w = new Date(ts).getUTCDay(); return w >= 1 && w <= 5; }
+
+      /* ===== 法定节假日（无车）与调休上班日（有车），国务院放假安排，覆盖 2026–2027 ===== */
+      var HOLIDAYS = [
+        ["2026-01-01", "2026-01-03", "元旦"], ["2026-02-15", "2026-02-23", "春节"],
+        ["2026-04-04", "2026-04-06", "清明"], ["2026-05-01", "2026-05-05", "劳动节"],
+        ["2026-06-19", "2026-06-21", "端午"], ["2026-09-25", "2026-09-27", "中秋"],
+        ["2026-10-01", "2026-10-07", "国庆"],
+        ["2027-01-01", "2027-01-03", "元旦"], ["2027-02-05", "2027-02-13", "春节"],
+        ["2027-04-03", "2027-04-05", "清明"], ["2027-05-01", "2027-05-05", "劳动节"],
+        ["2027-06-09", "2027-06-09", "端午"], ["2027-09-15", "2027-09-15", "中秋"],
+        ["2027-10-01", "2027-10-07", "国庆"]
+      ];
+      var MAKEUP_DAYS = {
+        "2026-01-04": 1, "2026-02-14": 1, "2026-02-28": 1, "2026-05-09": 1,
+        "2026-09-20": 1, "2026-10-10": 1,
+        "2027-01-31": 1, "2027-02-14": 1, "2027-05-08": 1, "2027-09-26": 1, "2027-10-09": 1
+      };
+      function dateKey(ts) {
+        var d = new Date(ts);
+        return d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());
+      }
+      function holidayOf(ts) {
+        var k = dateKey(ts);
+        for (var i = 0; i < HOLIDAYS.length; i++) {
+          if (k >= HOLIDAYS[i][0] && k <= HOLIDAYS[i][1]) return HOLIDAYS[i][2];
+        }
+        return null;
+      }
+      function isMakeupDay(ts) { return !!MAKEUP_DAYS[dateKey(ts)]; }
+      /* 有车日：法定节假日无车；调休上班日即使周末也有车；其余周一至周五有车、周末无车 */
+      function isServiceDay(ts) {
+        if (holidayOf(ts)) return false;
+        if (isMakeupDay(ts)) return true;
+        var w = new Date(ts).getUTCDay();
+        return w >= 1 && w <= 5;
+      }
       function fmtTime(ts) { var d = new Date(ts); return pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()); }
       function fmtDate(ts) { var d = new Date(ts); return (d.getUTCMonth() + 1) + "月" + d.getUTCDate() + "日"; }
       function dayLabel(ts, refTs) {
@@ -551,13 +587,13 @@
         return fmtDate(ts) + " " + WEEK[new Date(ts).getUTCDay()];
       }
 
-      /* 合并班车一 + 班车二，生成从 fromTs 起的后续班次（跨天、跳过周末） */
+      /* 合并班车一 + 班车二，生成从 fromTs 起的后续班次（跨天、跳过周末与法定节假日） */
       function upcoming(dir, fromTs, count) {
         var out = [];
         var base = dayStart(fromTs);
-        for (var off = 0; off < 14 && out.length < count; off++) {
+        for (var off = 0; off < 30 && out.length < count; off++) {
           var day = base + off * DAY;
-          if (!isWorkday(day)) continue;
+          if (!isServiceDay(day)) continue;
           var todays = [];
           SCHEDULE.forEach(function (bus) {
             bus[dir].forEach(function (pair, i) {
@@ -577,7 +613,7 @@
         return out;
       }
       function hasLeftToday(dir, ts) {
-        if (!isWorkday(ts)) return false;
+        if (!isServiceDay(ts)) return false;
         var list = upcoming(dir, ts, 1);
         return list.length > 0 && dayStart(list[0].ts) === dayStart(ts);
       }
@@ -645,10 +681,15 @@
         var nd = new Date(realNow);
         $("clock-time").textContent = pad(nd.getUTCHours()) + ":" + pad(nd.getUTCMinutes()) + ":" + pad(nd.getUTCSeconds());
         $("clock-date").textContent = fmtDate(realNow) + " " + WEEK[nd.getUTCDay()] + " · 北京时间";
-        var workToday = isWorkday(realNow);
+        var workToday = isServiceDay(realNow);
+        var holidayToday = holidayOf(realNow);
         var badge = $("day-badge");
         badge.className = "badge " + (workToday ? "ok" : "off");
-        $("day-badge-text").textContent = workToday ? "今日工作日 · 班车运行" : "今日" + WEEK[nd.getUTCDay()] + " · 无班车";
+        $("day-badge-text").textContent = holidayToday
+          ? "今日" + holidayToday + "节假日 · 无班车"
+          : workToday
+            ? (isMakeupDay(realNow) ? "今日调休上班 · 班车运行" : "今日工作日 · 班车运行")
+            : "今日" + WEEK[nd.getUTCDay()] + " · 无班车";
 
         /* 查询状态说明 */
         var qd = new Date(q);
@@ -671,17 +712,28 @@
         var sameDay = dayStart(hero.ts) === dayStart(q);
         $("hero-label").textContent = sameDay ? "最近一班" : "下一班";
         var tag = $("hero-daytag");
-        if (sameDay) { tag.hidden = true; }
-        else { tag.hidden = false; tag.textContent = heroDay + " " + WEEK[new Date(hero.ts).getUTCDay()]; }
+        if (sameDay && !isMakeupDay(hero.ts)) { tag.hidden = true; }
+        else {
+          tag.hidden = false;
+          tag.textContent = (sameDay ? "" : heroDay + " " + WEEK[new Date(hero.ts).getUTCDay()]) +
+            (isMakeupDay(hero.ts) ? (sameDay ? "调休上班" : " · 调休") : "");
+        }
 
         var msg = $("hero-msg");
         var qLabel = isToday && state.mode === "now" ? "今天" : dayLabel(q, realNow);
-        if (!isWorkday(q)) {
+        var qHoliday = holidayOf(q);
+        if (qHoliday) {
           msg.hidden = false;
-          msg.innerHTML = "<strong>" + qLabel + "是" + WEEK[qd.getUTCDay()] + "，班车停运。</strong>下面是下一个工作日的首班车。";
+          msg.innerHTML = "<strong>" + qLabel + "是" + qHoliday + "节假日，无班车。</strong>下面是下一个有车日的首班车。";
+        } else if (!isServiceDay(q)) {
+          msg.hidden = false;
+          msg.innerHTML = "<strong>" + qLabel + "是" + WEEK[qd.getUTCDay()] + "，班车停运。</strong>下面是下一个有车日的首班车。";
         } else if (!hasLeftToday(dir, q)) {
           msg.hidden = false;
-          msg.innerHTML = "<strong>" + qLabel + "的班车已经全部发完。</strong>下面是下一个工作日的首班车。";
+          msg.innerHTML = "<strong>" + qLabel + "的班车已经全部发完。</strong>下面是下一个有车日的首班车。";
+        } else if (isMakeupDay(q)) {
+          msg.hidden = false;
+          msg.innerHTML = qLabel + "是<strong>调休上班日</strong>，班车正常运行。";
         } else if (state.mode === "manual") {
           msg.hidden = false;
           msg.innerHTML = "按所选时间，" + d.from + "出发最近的一班是：";
@@ -713,7 +765,7 @@
         $("reverse-time").textContent = rev.dep;
         $("reverse-cd").textContent = countdownShort(rev.ts - q);
         $("reverse-meta").textContent =
-          (dayStart(rev.ts) === dayStart(q) ? "" : dayLabel(rev.ts, q) + " · ") +
+          (dayStart(rev.ts) === dayStart(q) ? "" : dayLabel(rev.ts, q) + (isMakeupDay(rev.ts) ? "（调休）" : "") + " · ") +
           rev.busName + "（" + rev.kind + "）· " + od.fromPlace + "发车，" + rev.arr + " 到" + od.to;
 
         /* 接下来几班 */
@@ -722,7 +774,8 @@
         var nextHtml = "";
         list.slice(1).forEach(function (item) {
           var tagHtml = dayStart(item.ts) === dayStart(q) ? "" :
-            '<span class="day-tag">' + dayLabel(item.ts, q) + "</span>";
+            '<span class="day-tag">' + dayLabel(item.ts, q) +
+            (isMakeupDay(item.ts) ? " · 调休" : "") + "</span>";
           nextHtml += '<div class="next-item">' +
             '<div><div class="dep num">' + item.dep + tagHtml + "</div>" +
             '<div class="meta"><span class="bus-name">' + item.busName + "</span> · " + item.kind +
@@ -732,7 +785,7 @@
         $("next-list").innerHTML = nextHtml;
 
         /* 完整时刻表 */
-        $("tt-hint").textContent = d.from + " → " + d.to + " · 工作日";
+        $("tt-hint").textContent = d.from + " → " + d.to + " · 工作日及调休日";
         var ttHtml = "";
         SCHEDULE.forEach(function (bus) {
           ttHtml += '<div class="tt-panel"><div class="tt-head"><h3>' + bus.name + '</h3>' +
@@ -742,7 +795,7 @@
           bus[dir].forEach(function (pair, i) {
             var isNext = hero.busId === bus.id && hero.dep === pair[0];
             var depTodayTs = dayStart(q) + minsOf(pair[0]) * 60000;
-            var isPast = isWorkday(q) && depTodayTs < q && !isNext;
+            var isPast = isServiceDay(q) && depTodayTs < q && !isNext;
             ttHtml += '<tr class="' + (isNext ? "next-row" : isPast ? "past" : "") + '">' +
               '<td class="no num">' + (i + 1) + "</td>" +
               '<td class="dep num">' + pair[0] +
@@ -774,7 +827,12 @@
         $("w-ben-cd").textContent = b.cd;
         $("w-ben-meta").textContent = b.meta;
         var st = $("w-status");
-        if (isWorkday(now)) { st.className = "w-status ok"; st.textContent = "工作日运行"; }
+        var wHoliday = holidayOf(now);
+        if (wHoliday) { st.className = "w-status off"; st.textContent = wHoliday + "无车"; }
+        else if (isServiceDay(now)) {
+          st.className = "w-status ok";
+          st.textContent = isMakeupDay(now) ? "调休运行" : "工作日运行";
+        }
         else { st.className = "w-status off"; st.textContent = WEEK[new Date(now).getUTCDay()] + "无车"; }
         var more = upcoming("toKang", now, 4).slice(1);
         $("w-next").innerHTML = "去康庄后续：" + more.map(function (i) {
